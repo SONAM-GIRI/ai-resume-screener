@@ -1,0 +1,75 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ai-resume-screener"
+dynamic = ["version"]
+description = "Intelligent AI-powered resume screening environment. OpenEnv-compliant hiring pipeline simulation."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}  # Assume MIT from README badges
+authors = [
+  {name = "Your Name", email = "your.email@example.com"},  # Update as needed
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Software Development :: Testing",
+  "Framework :: FastAPI",
+]
+dependencies = [
+  "fastapi==0.111.0",
+  "uvicorn[standard]==0.29.0",
+  "pydantic==2.7.1",
+  "openai==1.30.1",
+  "requests==2.31.0",
+  "pyyaml==6.0.1",
+  "python-multipart==0.0.9",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=7.4",
+  "ruff>=0.4",
+  "black>=24",
+  "mypy>=1.8",
+  "httpx>=0.27",
+]
+
+[project.scripts]
+resume-screener = "app.main:run_server"  # Optional CLI entrypoint
+inference-agent = "inference:run_inference"  # Run agent
+
+[project.urls]
+Homepage = "https://github.com/your-username/ai-resume-screener"
+Repository = "https://github.com/your-username/ai-resume-screener.git"
+
+[tool.hatch.version]
+path = "app/__init__.py"  # Add __version__ = "1.0.0" there if needed
+
+[tool.hatch.build.targets.wheel]
+packages = ["app", "data"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "I", "UP"]
+ignore = []
+
+[tool.black]
+line-length = 100
+target-version = ['py310']
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+disallow_untyped_defs = true
+

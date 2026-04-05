@@ -1,0 +1,76 @@
+name: resume_screening_env
+version: "1.0"
+description: >
+  Real-world hiring pipeline simulation. An AI agent screens a pool of
+  candidates for a job opening and must select the best candidate(s)
+  based on task difficulty (easy / medium / hard).
+author: AI Resume Screener
+license: MIT
+tags: [openenv, hiring, nlp, real-world, multi-task]
+
+tasks:
+  - id: easy
+    description: >
+      Select the single candidate with the highest years_experience.
+      Binary grader: correct=1.0, incorrect=0.0.
+    reset_payload:
+      task_id: easy
+    step_payload:
+      selected_candidate_ids: ["C1"]
+
+  - id: medium
+    description: >
+      Select the best candidate by weighted score:
+      score = 0.6 * normalized_experience + 0.4 * skill_match_ratio.
+      Partial reward: top-1=1.0, top-2=0.6, other=0.0.
+    reset_payload:
+      task_id: medium
+    step_payload:
+      selected_candidate_ids: ["C1"]
+
+  - id: hard
+    description: >
+      Select 2 candidates maximizing:
+      final_score = 0.5*avg_skill_match + 0.3*avg_norm_exp + 0.2*diversity_score.
+      Continuous reward = pair_score / optimal_pair_score.
+    reset_payload:
+      task_id: hard
+    step_payload:
+      selected_candidate_ids: ["C1", "C2"]
+
+observation_space:
+  type: object
+  properties:
+    task_id:
+      type: string
+      enum: [easy, medium, hard]
+    job_description:
+      type: object
+    candidates:
+      type: array
+    budget:
+      type: integer
+
+action_space:
+  type: object
+  properties:
+    selected_candidate_ids:
+      type: array
+      items:
+        type: string
+
+reward:
+  type: float
+  min: 0.0
+  max: 1.0
+
+endpoints:
+  reset:
+    method: POST
+    path: /reset
+  step:
+    method: POST
+    path: /step
+  state:
+    method: GET
+    path: /state

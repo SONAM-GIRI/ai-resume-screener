@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>AI Resume Screener</title>
+  <link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════════════════════════
+     LANDING PAGE
+═══════════════════════════════════════════════════════════ -->
+<div id="landing">
+
+  <!-- Animated background particles -->
+  <canvas id="particles"></canvas>
+
+  <!-- Floating blobs -->
+  <div class="blob blob-1"></div>
+  <div class="blob blob-2"></div>
+  <div class="blob blob-3"></div>
+
+  <nav class="land-nav">
+    <div class="land-logo">🧠 AI Resume Screener</div>
+    <div class="land-nav-right">
+      <span class="nav-badge">⚡ OpenEnv Compliant</span>
+      <span class="nav-badge">🐳 Docker Ready</span>
+    </div>
+  </nav>
+
+  <div class="hero">
+    <div class="hero-eyebrow">✦ Powered by LLM + FastAPI</div>
+
+    <h1 class="hero-title">
+      Hire Smarter<br/>
+      <span class="hero-gradient">with AI Screening</span>
+    </h1>
+
+    <p class="hero-sub">
+      Upload resumes, define your job requirements, and let AI rank every
+      candidate by skill match, experience, and education — instantly.
+    </p>
+
+    <div class="hero-actions">
+      <button class="btn-hero" id="start-btn">
+        <span class="btn-hero-icon">🚀</span>
+        Get Started
+        <span class="btn-hero-arrow">→</span>
+      </button>
+      <a class="btn-hero-ghost" href="http://localhost:8000/docs" target="_blank">
+        View API Docs ↗
+      </a>
+    </div>
+
+    <div class="hero-stats">
+      <div class="stat-pill">
+        <span class="stat-num">60+</span>
+        <span class="stat-lbl">Skills Detected</span>
+      </div>
+      <div class="stat-divider"></div>
+      <div class="stat-pill">
+        <span class="stat-num">3</span>
+        <span class="stat-lbl">Task Levels</span>
+      </div>
+      <div class="stat-divider"></div>
+      <div class="stat-pill">
+        <span class="stat-num">0.97</span>
+        <span class="stat-lbl">Avg Score</span>
+      </div>
+      <div class="stat-divider"></div>
+      <div class="stat-pill">
+        <span class="stat-num">PDF</span>
+        <span class="stat-lbl">Auto-Parse</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Feature cards -->
+  <div class="features">
+    <div class="feat-card">
+      <div class="feat-icon">📄</div>
+      <div class="feat-title">Resume Upload</div>
+      <div class="feat-desc">Upload PDF or TXT — AI auto-extracts name, skills, experience & education</div>
+    </div>
+    <div class="feat-card">
+      <div class="feat-icon">🤖</div>
+      <div class="feat-title">Auto Scoring</div>
+      <div class="feat-desc">Candidates ranked by weighted formula: skill match + experience + education</div>
+    </div>
+    <div class="feat-card">
+      <div class="feat-icon">📊</div>
+      <div class="feat-title">Visual Rankings</div>
+      <div class="feat-desc">Donut charts, progress bars, matched & missing skill tags per candidate</div>
+    </div>
+    <div class="feat-card">
+      <div class="feat-icon">🔌</div>
+      <div class="feat-title">REST API</div>
+      <div class="feat-desc">Full OpenEnv-compliant /reset, /step, /state endpoints for LLM agents</div>
+    </div>
+  </div>
+
+  <!-- Score badges -->
+  <div class="score-row">
+    <div class="score-badge easy">🟢 Easy &nbsp;<strong>1.00</strong></div>
+    <div class="score-badge medium">🟡 Medium &nbsp;<strong>0.85</strong></div>
+    <div class="score-badge hard">🔴 Hard &nbsp;<strong>0.92</strong></div>
+    <div class="score-badge avg">⭐ Average &nbsp;<strong>0.97</strong></div>
+  </div>
+
+  <div class="land-footer">
+    Built with ❤️ for the OpenEnv community &nbsp;·&nbsp; MIT License
+  </div>
+
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════
+     MAIN APP
+═══════════════════════════════════════════════════════════ -->
+<div id="app-wrap" class="hidden">
+<div class="app">
+
+  <header>
+    <div class="logo">
+      <button class="back-btn" id="back-btn" title="Back to home">←</button>
+      🧠 AI Resume Screener
+    </div>
+    <div class="header-right">
+      <span class="server-dot" id="server-dot"></span>
+      <span class="server-label" id="server-label">Connecting…</span>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- STEP 1: JOB DETAILS -->
+    <section class="card">
+      <div class="step-header">
+        <span class="step-badge">1</span>
+        <h2>Job Details</h2>
+      </div>
+      <div class="form-row2">
+        <div class="form-group">
+          <label>Job Title <span class="req">*</span></label>
+          <input id="job-title" type="text" placeholder="e.g. Senior Data Scientist"/>
+        </div>
+        <div class="form-group">
+          <label>Min. Experience (years) <span class="req">*</span></label>
+          <input id="job-exp" type="number" min="0" max="30" placeholder="5"/>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Required Skills <span class="req">*</span> <span class="hint">— comma separated</span></label>
+        <input id="job-skills" type="text" placeholder="e.g. Python, SQL, Machine Learning, TensorFlow"/>
+      </div>
+      <div class="form-group">
+        <label>Job Description <span class="hint">— optional</span></label>
+        <textarea id="job-desc" rows="3" placeholder="Describe the role and responsibilities…"></textarea>
+      </div>
+    </section>
+
+    <!-- STEP 2: CANDIDATES -->
+    <section class="card">
+      <div class="step-header">
+        <span class="step-badge">2</span>
+        <h2>Add Candidates</h2>
+      </div>
+      <p class="hint-text">Fill in manually <strong>or</strong> upload a resume file (PDF / TXT) — the AI will auto-fill the fields.</p>
+      <div id="candidates-wrap"></div>
+      <button class="btn-add" id="add-btn">＋ Add Another Candidate</button>
+    </section>
+
+    <!-- STEP 3: CALCULATE -->
+    <section class="card">
+      <div class="step-header">
+        <span class="step-badge">3</span>
+        <h2>Calculate &amp; Rank</h2>
+      </div>
+      <p class="hint-text">AI scores every candidate against the job requirements and ranks them by match percentage automatically.</p>
+      <div id="calc-error" class="error-box hidden"></div>
+      <button class="btn btn-primary" id="calc-btn">🤖 Calculate &amp; Rank All Candidates</button>
+    </section>
+
+    <!-- RESULTS -->
+    <section class="card hidden" id="sec-results">
+      <div class="results-top">
+        <h2>📊 Ranking Results</h2>
+        <div id="results-summary"></div>
+      </div>
+      <div id="results-list"></div>
+      <button class="btn btn-secondary" id="reset-btn" style="margin-top:1.5rem">↩ Start Over</button>
+    </section>
+
+  </main>
+</div>
+</div>
+
+<!-- PDF.js CDN -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+  if (typeof pdfjsLib !== 'undefined')
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+</script>
+<script src="app.js"></script>
+</body>
+</html>

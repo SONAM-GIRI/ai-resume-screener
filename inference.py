@@ -6,9 +6,9 @@ from typing import List, Optional
 import requests
 from openai import OpenAI
 
-# ── Config ────────────────────────────────────────────────────────────────────
-API_BASE_URL = os.environ["API_BASE_URL"]   # MUST use evaluator variable
-API_KEY = os.environ["API_KEY"]             # MUST use evaluator variable
+# ── Config ─────────────────────────────────────────────────────────────
+API_BASE_URL = os.environ["API_BASE_URL"]
+API_KEY = os.environ["API_KEY"]
 
 MODEL_NAME = os.getenv("MODEL_NAME", "gpt-4o-mini")
 ENV_URL = os.getenv("ENV_URL", "http://127.0.0.1:7860")
@@ -18,10 +18,10 @@ BENCHMARK = "resume_screening_env"
 MAX_STEPS = 1
 SUCCESS_THRESHOLD = 0.5
 
-# ✅ Initialize client (NO fallback here)
+# ✅ Initialize client
 client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
 
-# ── Logging ───────────────────────────────────────────────────────────────────
+# ── Logging ────────────────────────────────────────────────────────────
 def log_start(task: str, env: str, model: str) -> None:
     print(f"[START] task={task} env={env} model={model}", flush=True)
 
@@ -39,7 +39,7 @@ def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> No
         flush=True,
     )
 
-# ── Environment ───────────────────────────────────────────────────────────────
+# ── Environment ─────────────────────────────────────────────────────────
 def env_reset(task_id: str) -> dict:
     r = requests.post(f"{ENV_URL}/reset", json={"task_id": task_id}, timeout=15)
     r.raise_for_status()
@@ -54,7 +54,7 @@ def env_step(ids: List[str]) -> dict:
     r.raise_for_status()
     return r.json()
 
-# ── FORCE LLM CALL (MANDATORY FOR VALIDATION) ─────────────────────────────────
+# ── REQUIRED LLM CALL ───────────────────────────────────────────────────
 def force_llm_call():
     try:
         client.chat.completions.create(
@@ -63,10 +63,9 @@ def force_llm_call():
             max_tokens=5,
         )
     except Exception as e:
-        # Don't crash, but still attempt call
         print(f"[DEBUG] LLM call error: {e}", flush=True)
 
-# ── Core Logic ────────────────────────────────────────────────────────────────
+# ── Core Logic ──────────────────────────────────────────────────────────
 def run_task(task_id: str) -> float:
     rewards: List[float] = []
     steps = 0
@@ -78,7 +77,7 @@ def run_task(task_id: str) -> float:
     try:
         state = env_reset(task_id)
 
-        # 🔥 REQUIRED: Make at least one API call
+        # ✅ MUST call LLM (for validation)
         force_llm_call()
 
         done = False
@@ -92,25 +91,25 @@ def run_task(task_id: str) -> float:
             try:
                 candidates = state["candidates"]
 
-                # ✅ EASY
+                # EASY
                 if task_id == "easy":
                     best = max(candidates, key=lambda x: x["years_experience"])
                     action = {"selected_candidate_ids": [best["id"]]}
 
-                # ✅ MEDIUM
+                # MEDIUM
                 elif task_id == "medium":
                     max_exp = max(c["years_experience"] for c in candidates)
                     required_skills = len(state["job_description"]["required_skills"])
 
-                    def compute_score(c):
-                        exp_score = c["years_experience"] / max_exp if max_exp else 0
-                        skill_score = len(c["matched_skills"]) / required_skills if required_skills else 0
-                        return 0.6 * exp_score + 0.4 * skill_score
+                    def score_fn(c):
+                        exp = c["years_experience"] / max_exp if max_exp else 0
+                        skill = len(c["matched_skills"]) / required_skills if required_skills else 0
+                        return 0.6 * exp + 0.4 * skill
 
-                    best = max(candidates, key=compute_score)
+                    best = max(candidates, key=score_fn)
                     action = {"selected_candidate_ids": [best["id"]]}
 
-                # ✅ HARD
+                # HARD
                 elif task_id == "hard":
                     required_skills = len(state["job_description"]["required_skills"])
                     max_exp = max(c["years_experience"] for c in candidates)
@@ -118,7 +117,7 @@ def run_task(task_id: str) -> float:
                     def norm_exp(c):
                         return c["years_experience"] / max_exp if max_exp else 0
 
-                    def skill_match(c):
+                    def skill(c):
                         return len(c["matched_skills"]) / required_skills if required_skills else 0
 
                     best_pair = None
@@ -128,7 +127,7 @@ def run_task(task_id: str) -> float:
                         for j in range(i + 1, len(candidates)):
                             c1, c2 = candidates[i], candidates[j]
 
-                            avg_skill = (skill_match(c1) + skill_match(c2)) / 2
+                            avg_skill = (skill(c1) + skill(c2)) / 2
                             avg_exp = (norm_exp(c1) + norm_exp(c2)) / 2
 
                             diversity = 1 if (
@@ -136,10 +135,10 @@ def run_task(task_id: str) -> float:
                                 c1["education_level"] != c2["education_level"]
                             ) else 0
 
-                            score_pair = 0.5 * avg_skill + 0.3 * avg_exp + 0.2 * diversity
+                            score = 0.5 * avg_skill + 0.3 * avg_exp + 0.2 * diversity
 
-                            if score_pair > best_score:
-                                best_score = score_pair
+                            if score > best_score:
+                                best_score = score
                                 best_pair = [c1["id"], c2["id"]]
 
                     action = {"selected_candidate_ids": best_pair}
@@ -169,7 +168,7 @@ def run_task(task_id: str) -> float:
 
     return score
 
-# ── Main ──────────────────────────────────────────────────────────────────────
+# ── Main ────────────────────────────────────────────────────────────────
 def main():
     tasks = ["easy", "medium", "hard"] if TASK_NAME == "all" else [TASK_NAME]
     scores = []

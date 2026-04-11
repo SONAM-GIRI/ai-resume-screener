@@ -28,7 +28,7 @@ from openai import OpenAI
 API_BASE_URL = os.getenv("API_BASE_URL", "https://router.huggingface.co/v1")
 MODEL_NAME   = os.getenv("MODEL_NAME",   "meta-llama/Llama-3.1-8B-Instruct")
 API_KEY      = os.getenv("OPENAI_API_KEY") or os.getenv("HF_TOKEN", "")
-ENV_URL      = os.getenv("ENV_URL",      "http://localhost:8000")
+ENV_URL      = os.getenv("ENV_URL",      "http://localhost:7860")
 TASK_NAME    = os.getenv("TASK_NAME",    "all")
 BENCHMARK    = "resume_screening_env"
 MAX_STEPS    = 1
@@ -37,7 +37,11 @@ MAX_TOKENS   = 256
 SUCCESS_THRESHOLD = 0.5
 # ─────────────────────────────────────────────────────────────────────────────
 
-client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY or "no-key")
+try:
+    client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY or "no-key")
+except Exception:
+    client = None
+    print("[WARNING] OpenAI client failed to initialize. Using mock actions.")
 
 
 # ── OpenEnv mandatory stdout format ──────────────────────────────────────────
@@ -111,6 +115,11 @@ def build_prompt(state: dict) -> str:
 # ── LLM call ──────────────────────────────────────────────────────────────────
 
 def call_llm(prompt: str) -> dict:
+    if client is None:
+        # Mock action for no LLM
+        budget = json.loads(prompt.split("budget = ")[1].split("\n")[0])['budget'] if 'budget' in prompt else 1
+        mock_ids = ["C1"] if budget == 1 else ["C1", "C2"]
+        return {"selected_candidate_ids": mock_ids}
     resp = client.chat.completions.create(
         model=MODEL_NAME,
         messages=[
@@ -185,7 +194,7 @@ def main():
         try:
             scores.append(run_task(task))
         except requests.exceptions.ConnectionError:
-            print(f"[DEBUG] Cannot connect to {ENV_URL} — start server: cd app && python main.py",
+            print(f"[DEBUG] Cannot connect to {ENV_URL} — start server: python -m server",
                   flush=True)
             scores.append(0.0)
 

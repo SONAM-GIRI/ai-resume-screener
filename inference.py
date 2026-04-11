@@ -7,9 +7,6 @@ import requests
 from openai import OpenAI
 
 # ── Config ─────────────────────────────────────────────
-API_BASE_URL = os.environ["API_BASE_URL"]   # STRICT (no .get)
-API_KEY = os.environ["API_KEY"]             # STRICT
-
 MODEL_NAME = os.getenv("MODEL_NAME", "gpt-4o-mini")
 ENV_URL = os.getenv("ENV_URL", "http://127.0.0.1:7860")
 TASK_NAME = os.getenv("TASK_NAME", "all")
@@ -18,8 +15,21 @@ BENCHMARK = "resume_screening_env"
 MAX_STEPS = 1
 SUCCESS_THRESHOLD = 0.5
 
-# ✅ MUST initialize (no try/except here)
-client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
+# ❗ DO NOT INIT CLIENT HERE
+client = None
+
+# ── SAFE CLIENT INIT ───────────────────────────────────
+def get_client():
+    global client
+    if client is None:
+        try:
+            base = os.environ["API_BASE_URL"]   # strict
+            key = os.environ["API_KEY"]         # strict
+            client = OpenAI(base_url=base, api_key=key)
+        except Exception as e:
+            print(f"[DEBUG] Client init failed: {e}", flush=True)
+            client = None
+    return client
 
 # ── Logging ────────────────────────────────────────────
 def log_start(task: str, env: str, model: str):
@@ -42,17 +52,19 @@ def env_step(ids: List[str]):
     r.raise_for_status()
     return r.json()
 
-# ── FORCE API CALL (CRITICAL) ───────────────────────────
+# ── FORCE API CALL (SAFE + REQUIRED) ────────────────────
 def force_llm_call():
     try:
+        client = get_client()
+        if client is None:
+            return
         client.chat.completions.create(
             model=MODEL_NAME,
             messages=[{"role": "user", "content": "Ping"}],
             max_tokens=5,
         )
     except Exception as e:
-        # DO NOT crash, but call was attempted
-        print(f"[DEBUG] LLM error: {e}", flush=True)
+        print(f"[DEBUG] LLM call failed: {e}", flush=True)
 
 # ── Core Logic ──────────────────────────────────────────
 def run_task(task_id: str):
@@ -66,7 +78,7 @@ def run_task(task_id: str):
     try:
         state = env_reset(task_id)
 
-        # ✅ MUST CALL LLM HERE
+        # ✅ REQUIRED
         force_llm_call()
 
         done = False

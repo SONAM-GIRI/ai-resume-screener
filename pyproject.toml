@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = {file = "LICENSE"}  # Assume MIT from README badges
 authors = [
-  {name = "Your Name", email = "your.email@example.com"},  # Update as needed
+  {name = "Sonam Giri", email = "sonamgiri773@gmail.com"}, 
 ]
 classifiers = [
   "Development Status :: 4 - Beta",

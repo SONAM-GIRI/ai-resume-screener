@@ -84,7 +84,7 @@ def state():
 
 @app.post("/upload_resume")
 async def upload_resume(file: UploadFile = File(...)):
-    \"\"\"Multimodal: PDF resume -> structured candidate via vision LLM.\"\"\"
+    """Multimodal: PDF resume -> structured candidate via vision LLM."""
 
     # Mock LLM extraction for now (replace with real client)
     contents = await file.read()
@@ -103,7 +103,7 @@ async def upload_resume(file: UploadFile = File(...)):
 def main():
     """Server entrypoint for pyproject scripts."""
     import uvicorn
-    uvicorn.run("server.app:app", host="0.0.0.0", port=8000, reload=False)
+    uvicorn.run("server.app:app", host="0.0.0.0", port=7860, reload=False)
 
 
 if __name__ == "__main__":

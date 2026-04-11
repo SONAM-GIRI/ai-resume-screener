@@ -7,10 +7,15 @@ import requests
 from openai import OpenAI
 
 # ── Config ────────────────────────────────────────────────────────────────────
-API_BASE_URL = os.environ.get("API_BASE_URL")
-API_KEY = os.environ.get("API_KEY")
-if not API_BASE_URL or not API_KEY:
-    raise ValueError("Missing API_BASE_URL or API_KEY")
+API_BASE_URL = os.environ.get("API_BASE_URL", "https://router.huggingface.co/v1")
+
+API_KEY = (
+    os.environ.get("API_KEY") or
+    os.environ.get("OPENAI_API_KEY")
+)
+
+if not API_KEY:
+    raise ValueError("Missing API key")
 
 MODEL_NAME = os.getenv("MODEL_NAME", "gpt-4o-mini")
 ENV_URL = os.getenv("ENV_URL", "http://127.0.0.1:7860")
@@ -18,11 +23,13 @@ TASK_NAME = os.getenv("TASK_NAME", "all")
 
 BENCHMARK = "resume_screening_env"
 MAX_STEPS = 1
-TEMPERATURE = 0.0
-MAX_TOKENS = 256
 SUCCESS_THRESHOLD = 0.5
 
-client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
+# Initialize client safely
+try:
+    client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
+except Exception as e:
+    raise RuntimeError(f"Failed to initialize OpenAI client: {e}")
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 def log_start(task: str, env: str, model: str) -> None:
@@ -49,31 +56,13 @@ def env_reset(task_id: str) -> dict:
     return r.json()
 
 def env_step(ids: List[str]) -> dict:
-    r = requests.post(f"{ENV_URL}/step",
-                      json={"selected_candidate_ids": ids}, timeout=15)
+    r = requests.post(
+        f"{ENV_URL}/step",
+        json={"selected_candidate_ids": ids},
+        timeout=15
+    )
     r.raise_for_status()
     return r.json()
-
-# ── LLM call (fallback only) ───────────────────────────────────────────────────
-def call_llm(prompt: str) -> dict:
-    resp = client.chat.completions.create(
-        model=MODEL_NAME,
-        messages=[
-            {"role": "system", "content": "Return only valid JSON."},
-            {"role": "user", "content": prompt},
-        ],
-        temperature=TEMPERATURE,
-        max_tokens=MAX_TOKENS,
-    )
-
-    raw = (resp.choices[0].message.content or "").strip()
-    start = raw.find("{")
-    end = raw.rfind("}") + 1
-
-    if start == -1 or end == 0:
-        raise ValueError(f"No JSON in response: {raw}")
-
-    return json.loads(raw[start:end])
 
 # ── Core Logic ────────────────────────────────────────────────────────────────
 def run_task(task_id: str) -> float:
@@ -149,9 +138,6 @@ def run_task(task_id: str) -> float:
 
                     action = {"selected_candidate_ids": best_pair}
 
-                else:
-                    action = call_llm("fallback")
-
                 action_str = json.dumps(action)
                 result = env_step(action["selected_candidate_ids"])
 
@@ -170,7 +156,7 @@ def run_task(task_id: str) -> float:
         success = score >= SUCCESS_THRESHOLD
 
     except Exception:
-        print("[DEBUG]", traceback.format_exc())
+        print("[DEBUG]", traceback.format_exc(), flush=True)
 
     finally:
         log_end(success, steps, score, rewards)
@@ -183,10 +169,14 @@ def main():
     scores = []
 
     for task in tasks:
-        scores.append(run_task(task))
+        try:
+            scores.append(run_task(task))
+        except requests.exceptions.ConnectionError:
+            print(f"[DEBUG] Cannot connect to {ENV_URL}", flush=True)
+            scores.append(0.0)
 
-    avg = sum(scores) / len(scores)
-    print(f"\n[SUMMARY] tasks={len(tasks)} average_score={avg:.2f}")
+    avg = sum(scores) / len(scores) if scores else 0.0
+    print(f"\n[SUMMARY] tasks={len(tasks)} average_score={avg:.2f}", flush=True)
 
 if __name__ == "__main__":
     main()

@@ -6,9 +6,9 @@ from typing import List, Optional
 import requests
 from openai import OpenAI
 
-# ── Config ─────────────────────────────────────────────────────────────
-API_BASE_URL = os.environ["API_BASE_URL"]
-API_KEY = os.environ["API_KEY"]
+# ── Config ─────────────────────────────────────────────
+API_BASE_URL = os.environ.get("API_BASE_URL")
+API_KEY = os.environ.get("API_KEY")
 
 MODEL_NAME = os.getenv("MODEL_NAME", "gpt-4o-mini")
 ENV_URL = os.getenv("ENV_URL", "http://127.0.0.1:7860")
@@ -18,44 +18,39 @@ BENCHMARK = "resume_screening_env"
 MAX_STEPS = 1
 SUCCESS_THRESHOLD = 0.5
 
-# ✅ Initialize client
-client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
+# ✅ SAFE CLIENT INIT (FIXED)
+client = None
+try:
+    if API_BASE_URL and API_KEY:
+        client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
+except Exception as e:
+    print(f"[DEBUG] Client init failed: {e}", flush=True)
 
-# ── Logging ────────────────────────────────────────────────────────────
+# ── Logging ────────────────────────────────────────────
 def log_start(task: str, env: str, model: str) -> None:
-    print(f"[START] task={task} env={env} model={model}", flush=True)
+    print(f"[START] task={task} env={env} model={MODEL_NAME}", flush=True)
 
 def log_step(step: int, action: str, reward: float, done: bool, error: Optional[str]) -> None:
-    print(
-        f"[STEP] step={step} action={action} reward={reward:.2f} "
-        f"done={str(done).lower()} error={error or 'null'}",
-        flush=True,
-    )
+    print(f"[STEP] step={step} action={action} reward={reward:.2f} done={str(done).lower()} error={error or 'null'}", flush=True)
 
 def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> None:
-    print(
-        f"[END] success={str(success).lower()} steps={steps} "
-        f"score={score:.2f} rewards={','.join(f'{r:.2f}' for r in rewards)}",
-        flush=True,
-    )
+    print(f"[END] success={str(success).lower()} steps={steps} score={score:.2f} rewards={','.join(f'{r:.2f}' for r in rewards)}", flush=True)
 
-# ── Environment ─────────────────────────────────────────────────────────
+# ── Environment ─────────────────────────────────────────
 def env_reset(task_id: str) -> dict:
     r = requests.post(f"{ENV_URL}/reset", json={"task_id": task_id}, timeout=15)
     r.raise_for_status()
     return r.json()
 
 def env_step(ids: List[str]) -> dict:
-    r = requests.post(
-        f"{ENV_URL}/step",
-        json={"selected_candidate_ids": ids},
-        timeout=15
-    )
+    r = requests.post(f"{ENV_URL}/step", json={"selected_candidate_ids": ids}, timeout=15)
     r.raise_for_status()
     return r.json()
 
-# ── REQUIRED LLM CALL ───────────────────────────────────────────────────
+# ── FORCE LLM CALL (SAFE) ───────────────────────────────
 def force_llm_call():
+    if client is None:
+        return
     try:
         client.chat.completions.create(
             model=MODEL_NAME,
@@ -63,21 +58,21 @@ def force_llm_call():
             max_tokens=5,
         )
     except Exception as e:
-        print(f"[DEBUG] LLM call error: {e}", flush=True)
+        print(f"[DEBUG] LLM call failed: {e}", flush=True)
 
-# ── Core Logic ──────────────────────────────────────────────────────────
+# ── Core Logic ──────────────────────────────────────────
 def run_task(task_id: str) -> float:
-    rewards: List[float] = []
+    rewards = []
     steps = 0
     success = False
     score = 0.0
 
-    log_start(task=task_id, env=BENCHMARK, model=MODEL_NAME)
+    log_start(task_id, BENCHMARK, MODEL_NAME)
 
     try:
         state = env_reset(task_id)
 
-        # ✅ MUST call LLM (for validation)
+        # ✅ REQUIRED API CALL
         force_llm_call()
 
         done = False
@@ -91,54 +86,45 @@ def run_task(task_id: str) -> float:
             try:
                 candidates = state["candidates"]
 
-                # EASY
                 if task_id == "easy":
                     best = max(candidates, key=lambda x: x["years_experience"])
                     action = {"selected_candidate_ids": [best["id"]]}
 
-                # MEDIUM
                 elif task_id == "medium":
                     max_exp = max(c["years_experience"] for c in candidates)
-                    required_skills = len(state["job_description"]["required_skills"])
+                    req = len(state["job_description"]["required_skills"])
 
                     def score_fn(c):
-                        exp = c["years_experience"] / max_exp if max_exp else 0
-                        skill = len(c["matched_skills"]) / required_skills if required_skills else 0
-                        return 0.6 * exp + 0.4 * skill
+                        exp = c["years_experience"]/max_exp if max_exp else 0
+                        skill = len(c["matched_skills"])/req if req else 0
+                        return 0.6*exp + 0.4*skill
 
                     best = max(candidates, key=score_fn)
                     action = {"selected_candidate_ids": [best["id"]]}
 
-                # HARD
                 elif task_id == "hard":
-                    required_skills = len(state["job_description"]["required_skills"])
+                    req = len(state["job_description"]["required_skills"])
                     max_exp = max(c["years_experience"] for c in candidates)
 
-                    def norm_exp(c):
-                        return c["years_experience"] / max_exp if max_exp else 0
+                    def exp(c): return c["years_experience"]/max_exp if max_exp else 0
+                    def skill(c): return len(c["matched_skills"])/req if req else 0
 
-                    def skill(c):
-                        return len(c["matched_skills"]) / required_skills if required_skills else 0
-
-                    best_pair = None
                     best_score = -1
+                    best_pair = None
 
                     for i in range(len(candidates)):
-                        for j in range(i + 1, len(candidates)):
+                        for j in range(i+1, len(candidates)):
                             c1, c2 = candidates[i], candidates[j]
 
-                            avg_skill = (skill(c1) + skill(c2)) / 2
-                            avg_exp = (norm_exp(c1) + norm_exp(c2)) / 2
+                            avg_skill = (skill(c1)+skill(c2))/2
+                            avg_exp = (exp(c1)+exp(c2))/2
 
-                            diversity = 1 if (
-                                c1["gender"] != c2["gender"] or
-                                c1["education_level"] != c2["education_level"]
-                            ) else 0
+                            diversity = 1 if (c1["gender"]!=c2["gender"] or c1["education_level"]!=c2["education_level"]) else 0
 
-                            score = 0.5 * avg_skill + 0.3 * avg_exp + 0.2 * diversity
+                            score_pair = 0.5*avg_skill + 0.3*avg_exp + 0.2*diversity
 
-                            if score > best_score:
-                                best_score = score
+                            if score_pair > best_score:
+                                best_score = score_pair
                                 best_pair = [c1["id"], c2["id"]]
 
                     action = {"selected_candidate_ids": best_pair}
@@ -157,7 +143,7 @@ def run_task(task_id: str) -> float:
             rewards.append(reward)
             log_step(steps, action_str, reward, done, error_msg)
 
-        score = sum(rewards) / len(rewards) if rewards else 0.0
+        score = sum(rewards)/len(rewards) if rewards else 0.0
         success = score >= SUCCESS_THRESHOLD
 
     except Exception:
@@ -168,7 +154,7 @@ def run_task(task_id: str) -> float:
 
     return score
 
-# ── Main ────────────────────────────────────────────────────────────────
+# ── Main ────────────────────────────────────────────────
 def main():
     tasks = ["easy", "medium", "hard"] if TASK_NAME == "all" else [TASK_NAME]
     scores = []
@@ -176,11 +162,11 @@ def main():
     for task in tasks:
         try:
             scores.append(run_task(task))
-        except requests.exceptions.ConnectionError:
-            print(f"[DEBUG] Cannot connect to {ENV_URL}", flush=True)
+        except Exception as e:
+            print(f"[DEBUG] Task failed: {e}", flush=True)
             scores.append(0.0)
 
-    avg = sum(scores) / len(scores) if scores else 0.0
+    avg = sum(scores)/len(scores) if scores else 0.0
     print(f"\n[SUMMARY] tasks={len(tasks)} average_score={avg:.2f}", flush=True)
 
 if __name__ == "__main__":

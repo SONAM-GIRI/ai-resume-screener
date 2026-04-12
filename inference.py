@@ -6,85 +6,89 @@ from typing import List, Optional
 import requests
 from openai import OpenAI
 
-# ── Config ─────────────────────────────────────────────
-MODEL_NAME = os.getenv("MODEL_NAME", "meta-llama/Llama-3.1-8B-Instruct")
+# ── Config ────────────────────────────────────────────────────────────────────
+API_BASE_URL = os.environ.get("API_BASE_URL")
+API_KEY = os.environ.get("API_KEY")
+if not API_BASE_URL or not API_KEY:
+    raise ValueError("Missing API_BASE_URL or API_KEY")
+
+MODEL_NAME = os.getenv("MODEL_NAME", "gpt-4o-mini")
 ENV_URL = os.getenv("ENV_URL", "http://127.0.0.1:7860")
 TASK_NAME = os.getenv("TASK_NAME", "all")
 
 BENCHMARK = "resume_screening_env"
 MAX_STEPS = 1
+TEMPERATURE = 0.0
+MAX_TOKENS = 256
 SUCCESS_THRESHOLD = 0.5
 
-# ✅ SAFE CLIENT INIT (IMPORTANT)
-try:
-    API_BASE_URL = os.environ["API_BASE_URL"]
-    API_KEY = os.environ["API_KEY"]
+client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
 
-    client = OpenAI(
-        base_url=API_BASE_URL,
-        api_key=API_KEY
-    )
-except Exception:
-    client = None
-
-# ── Logging ────────────────────────────────────────────
-def log_start(task, env, model):
+# ── Logging ───────────────────────────────────────────────────────────────────
+def log_start(task: str, env: str, model: str) -> None:
     print(f"[START] task={task} env={env} model={model}", flush=True)
 
-def log_step(step, action, reward, done, error):
+def log_step(step: int, action: str, reward: float, done: bool, error: Optional[str]) -> None:
     print(
         f"[STEP] step={step} action={action} reward={reward:.2f} "
         f"done={str(done).lower()} error={error or 'null'}",
         flush=True,
     )
 
-def log_end(success, steps, score, rewards):
+def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> None:
     print(
         f"[END] success={str(success).lower()} steps={steps} "
         f"score={score:.2f} rewards={','.join(f'{r:.2f}' for r in rewards)}",
         flush=True,
     )
 
-# ── Environment ────────────────────────────────────────
-def env_reset(task_id):
+# ── Environment ───────────────────────────────────────────────────────────────
+def env_reset(task_id: str) -> dict:
     r = requests.post(f"{ENV_URL}/reset", json={"task_id": task_id}, timeout=15)
     r.raise_for_status()
     return r.json()
 
-def env_step(ids):
-    r = requests.post(f"{ENV_URL}/step",
-                      json={"selected_candidate_ids": ids}, timeout=15)
+def env_step(ids: List[str]) -> dict:
+    r = requests.post(f"{ENV_URL}/step", json={"selected_candidate_ids": ids}, timeout=15)
     r.raise_for_status()
     return r.json()
 
-# ── FORCE LLM CALL (MANDATORY) ─────────────────────────
-def force_llm_call():
-    if client is None:
-        return
-    try:
-        client.chat.completions.create(
-            model=MODEL_NAME,
-            messages=[{"role": "user", "content": "ping"}],
-            max_tokens=5,
-        )
-    except Exception:
-        pass  # ignore errors but call must happen
+# ── LLM call ──────────────────────────────────────────────────────────────────
+def call_llm(prompt: str) -> dict:
+    resp = client.chat.completions.create(
+        model=MODEL_NAME,
+        messages=[
+            {
+                "role": "system", 
+                "content": "You are an expert technical recruiter. Return ONLY valid JSON with the key 'selected_candidate_ids' mapped to a list of the chosen candidate IDs."
+            },
+            {"role": "user", "content": prompt},
+        ],
+        temperature=TEMPERATURE,
+        max_tokens=MAX_TOKENS,
+    )
 
-# ── Core Logic ─────────────────────────────────────────
-def run_task(task_id):
-    rewards = []
+    raw = (resp.choices[0].message.content or "").strip()
+    # Extract JSON block in case the model wraps it in markdown code fences
+    start = raw.find("{")
+    end = raw.rfind("}") + 1
+
+    if start == -1 or end == 0:
+        raise ValueError(f"No JSON in response: {raw}")
+
+    return json.loads(raw[start:end])
+
+# ── Core Logic ────────────────────────────────────────────────────────────────
+def run_task(task_id: str) -> float:
+    rewards: List[float] = []
     steps = 0
     success = False
     score = 0.0
 
-    log_start(task_id, BENCHMARK, MODEL_NAME)
+    log_start(task=task_id, env=BENCHMARK, model=MODEL_NAME)
 
     try:
         state = env_reset(task_id)
-
-        # ✅ IMPORTANT: CALL LLM ONCE
-        force_llm_call()
-
         done = False
 
         while not done and steps < MAX_STEPS:
@@ -94,65 +98,20 @@ def run_task(task_id):
             action_str = "null"
 
             try:
-                candidates = state["candidates"]
+                # ── Construct Prompt for the LLM ──
+                # Ask the LLM to make the decision based on the state data.
+                prompt = (
+                    f"Task Difficulty: {task_id}\n\n"
+                    f"Job Description and Candidate Data:\n{json.dumps(state, indent=2)}\n\n"
+                    "Analyze the job description and candidates. "
+                    "Select the best candidate(s) for this role based on the data provided. "
+                    "Output a JSON object in this exact format: {\"selected_candidate_ids\": [\"id1\", \"id2\"]}"
+                )
 
-                # ✅ EASY
-                if task_id == "easy":
-                    best = max(candidates, key=lambda x: x["years_experience"])
-                    action = {"selected_candidate_ids": [best["id"]]}
-
-                # ✅ MEDIUM
-                elif task_id == "medium":
-                    max_exp = max(c["years_experience"] for c in candidates)
-                    req_skills = len(state["job_description"]["required_skills"])
-
-                    def score_fn(c):
-                        exp = c["years_experience"] / max_exp if max_exp else 0
-                        skill = len(c["matched_skills"]) / req_skills if req_skills else 0
-                        return 0.6 * exp + 0.4 * skill
-
-                    best = max(candidates, key=score_fn)
-                    action = {"selected_candidate_ids": [best["id"]]}
-
-                # ✅ HARD
-                elif task_id == "hard":
-                    req_skills = len(state["job_description"]["required_skills"])
-                    max_exp = max(c["years_experience"] for c in candidates)
-
-                    def norm_exp(c):
-                        return c["years_experience"] / max_exp if max_exp else 0
-
-                    def skill(c):
-                        return len(c["matched_skills"]) / req_skills if req_skills else 0
-
-                    best_pair = None
-                    best_score = -1
-
-                    for i in range(len(candidates)):
-                        for j in range(i + 1, len(candidates)):
-                            c1, c2 = candidates[i], candidates[j]
-
-                            avg_skill = (skill(c1) + skill(c2)) / 2
-                            avg_exp = (norm_exp(c1) + norm_exp(c2)) / 2
-
-                            diversity = 1 if (
-                                c1["gender"] != c2["gender"] or
-                                c1["education_level"] != c2["education_level"]
-                            ) else 0
-
-                            s = 0.5 * avg_skill + 0.3 * avg_exp + 0.2 * diversity
-
-                            if s > best_score:
-                                best_score = s
-                                best_pair = [c1["id"], c2["id"]]
-
-                    action = {"selected_candidate_ids": best_pair}
-
-                else:
-                    action = {"selected_candidate_ids": []}
-
+                # Send request to the LLM (This routes through the evaluation proxy!)
+                action = call_llm(prompt)
+                
                 action_str = json.dumps(action)
-
                 result = env_step(action["selected_candidate_ids"])
 
                 reward = float(result["reward"])
@@ -177,17 +136,13 @@ def run_task(task_id):
 
     return score
 
-# ── Main ──────────────────────────────────────────────
+# ── Main ──────────────────────────────────────────────────────────────────────
 def main():
     tasks = ["easy", "medium", "hard"] if TASK_NAME == "all" else [TASK_NAME]
     scores = []
 
     for task in tasks:
-        try:
-            scores.append(run_task(task))
-        except requests.exceptions.ConnectionError:
-            print("[DEBUG] Server not running")
-            scores.append(0.0)
+        scores.append(run_task(task))
 
     avg = sum(scores) / len(scores) if scores else 0.0
     print(f"\n[SUMMARY] tasks={len(tasks)} average_score={avg:.2f}")
